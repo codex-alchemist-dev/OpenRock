@@ -62,10 +62,16 @@ User's spec: stop moving the player model with the camera; map look (pitch -90..
 - Math: `engine/scripts/openchara/ui/camera/screenCursor.js` (`lookToScreen`, `screenToRay`, `worldToScreen`).
 - Selection: `rtsSelection.js` (added `beginDrag`, `endDrag`, `isDragging`, `DRAG_MIN`); FX `rtsFx.js`; HUD `rtsHud.js` + `rtsHudMath.js`; controller `ui/rts.js` (`rtsSelectPress`, `rtsSelectRelease`).
 - CW wiring: `claude-waifus/PATCHES/scripts/rtsControls.js` uses `world.afterEvents.itemStartUse` / `itemReleaseUse` for `cw:rts_select`.
-- Limits: Bedrock exposes hold only for item use, so LEFT-click hold is impossible; the Select item is hold-to-drag (tap works too). Drag across the cursor's u-wrap seam is not handled. The MinUI HUD does not render yet (separate known issue; probe labels sit uncommitted-on-purpose in `MinUI/rp/ui/hud_screen.json`).
+- HUD cursor rule `rtsHudCursor` (fast HUD, default true; BUILD.md also says it stays gated on the `hud` spike S3, so check the actual default in code). Limits: Bedrock exposes hold only for item use, so LEFT-click hold is impossible; the Select item is hold-to-drag (tap works too). Drag across the cursor's u-wrap seam is not handled. The MinUI HUD does not render yet (separate known issue; probe labels sit uncommitted-on-purpose in `MinUI/rp/ui/hud_screen.json`).
 
-### Feature 2: Build mode: PARTIAL, SPEC TRUNCATED
-The user's message was cut off. What survived: camera-only for now; extract the camera from the player, spawn a dummy body, store original facing; FREE CAM with full WASD, look (copy player facing to camera facing, as found in AC) and up/down flight; hotbar + inventory saved before the transformation and replaced; ghost/fake blocks via display entities per the bedrock wiki. Existing code: `openchara/engine/scripts/openchara/build/` (buildMode, schematicStore, ghostRender, ...) and `docs/BUILD.md`. **Ask the user to re-send the rest of the spec before extending; do not guess.**
+### Feature 2: Build mode: CAMERA + GHOSTS + SCHEMATICS BUILT, UNVERIFIED-IN-GAME, USER SPEC TRUNCATED
+Your original message is cut off in the saved transcript at "How this will work is some", so the part describing what the build mode should DO beyond the camera is lost. **Ask the user to re-send it.**
+What the user said survives: camera-only for now; extract the camera from the player, spawn a dummy body, store original facing; FREE CAM with WASD, look = player facing copied to camera, up/down flight; hotbar + inventory saved then replaced; ghost/fake blocks via display entities per the bedrock wiki.
+What already exists (see `openchara/docs/BUILD.md`, the authoritative doc; read it fully):
+- Shared safety core `ui/camera/cameraSession.js` (body double, verified inventory copy, serialized backup in a player dynamic property, every exit path restores: exit item, relog, respawn, death, dimension change, `/reload`) and `ui/camera/chunkAnchor.js` (camera chunk loading; rule `cameraChunkMode` anchor|teleport).
+- `build/`: `buildMode.js` (free-fly camera), `buildSelection.js`, tools via `buildAction` (rect, circle, sphere, extendPlus/Minus, mine, build, erase, markInput/Output, clearSelection, save), `ghostEntities.js`/`ghostRender.js`/`ghostScene.js` (ghost-block entities with per-face textures, red mine overlay, FMBE display fallback via `@openrock/fmbe`), `schematicStore.js`/`schematicDb.js`/`schematicModel.js` (MCLite-backed, lifecycle active/archived/trashed/purge), `schematicOverlay.js`.
+- CW wires hotbar items in `claude-waifus/PATCHES/scripts/buildControls.js`.
+- Not done / unverified: how FMBE ghosts LOOK (calibrate with `/scriptevent <ns>:spike fmbe ...`, then set the `ghostFmbe` rule); semi-transparency relies on the translucent material honouring alpha; "No waifu logic yet" (waifus actually building/mining from a schematic is the obvious next layer, but confirm with the user).
 
 ### Priorities the user set
 Claude waifus first; waifu additions and the favoriteGifts queue and further AC imports are PAUSED (user is waiting on more waifu content). Meanwhile: story and cutscene CODE, RTS, combat CODE, and general systems.
@@ -100,7 +106,7 @@ Note: the implementations' APIs differ slightly from the stub signatures in the 
 
 ## 9. Open decisions (ask the user)
 
-1. The rest of the build-mode spec (truncated).
+1. The rest of the build-mode spec (truncated in the saved transcript).
 2. Combat formulas and combat code scope.
 3. `.dialogue` DSL syntax (reuse `src/cinemaDsl/lexer.js` style per the plan).
 4. How to migrate OpenChara onto the new libs without changing persisted formats (Phase 5).
@@ -109,7 +115,7 @@ Note: the implementations' APIs differ slightly from the stub signatures in the 
 
 ## 10. Suggested next steps
 
-1. Re-request the build-mode spec, then implement free-cam / dummy body / inventory swap / ghost blocks against `build/` in OpenChara.
+1. Re-request the truncated build-mode spec, then extend `build/` (waifus executing schematics is the likely goal; confirm).
 2. Fix the MinUI HUD render so the RTS cursor sprite shows (needed for feature 1 visual acceptance).
 3. Story and cutscene code: wire `@openrock/cinema` + dialogue + quests into OpenChara behind adapters; write a `.dialogue` parser.
 4. Combat code on top of abilities, progression, teams.
@@ -126,7 +132,7 @@ OpenRock
 
 OpenChara
 - `engine/scripts/openchara/ui/rts.js`, `ui/camera/{screenCursor,rtsSelection,rtsFx,rtsHud,rtsHudMath}.js`, `knockout.js`, `statTracking.js`, `api.js`, `build/*`
-- `docs/BUILD.md`, `openrock.library.json`, `package.json` (test chain), `test/*.test.mjs`
+- `docs/{BUILD,CINEMA,CONTROL_BAR,UI,LOOKS,ANIMATION,PATCHES}.md`, `openrock.library.json`, `package.json` (test chain), `test/*.test.mjs`
 
 Claude-Waifus
 - `PATCHES/scripts/rtsControls.js`
@@ -139,3 +145,7 @@ Claude-Waifus
 - OpenChara: `npm test` (11 files pass).
 - Each lib: `npm test` inside `libs/<name>`.
 - CW: `node tests/ui-smoke.mjs`, `node tests/ac-import.test.mjs` pass; `split-compat` fails by environment.
+
+## 13. Caveat on how this handoff was built
+
+The user's messages in the whole transcript are few (migration, repos, "stop stopping", the two-feature request, priorities, "push, wrapping up", this handoff). There is NO separate roadmap file in any repo; the plan documents are the two in `openrock/docs/` plus `openchara/docs/*.md`. If the user has a roadmap elsewhere (earlier AC V2 / CW sessions), it is not in these repos; ask for it.
