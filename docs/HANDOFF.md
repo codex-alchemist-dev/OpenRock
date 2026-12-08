@@ -1,151 +1,137 @@
-# Project Handoff: OpenRock / OpenChara / Claude Waifus
+# HANDOFF: the whole project (OpenRock / MinUI / MCLite / OpenChara / Claude Waifus)
 
-Read this first, then `docs/openchara-cw-migration-plan.md`, `docs/haiku-implementation-plan.md`, `docs/libraries.md`.
-Written at the end of a long session; every item is checked against the repos as of the SHAs below.
+Start here. The full feature roadmap, with a status on every item, is in [ROADMAP.md](ROADMAP.md).
+This file is the map: what the project is, where everything lives, the rules, how to set up, and what is broken or unverified.
 
-## 1. What this project is
+Compiled 2026-12-08 from: the repos at the SHAs below; seven earlier chat sessions with the owner (read in full by agents); code audits of every repo.
+Status words used everywhere: **IMPLEMENTED** (code + tests exist), **PARTIAL** (some of it exists), **PLANNED** (asked for or designed, no code), **PENDING** (the owner asked, not done), **DEAD-END** (researched and proven impossible), **UNV** = nothing verified in a real game client. **Nothing in this project has been verified in-game** except where a doc says so explicitly.
 
-- **OpenRock** (`openrock`): Node/CommonJS mod packager + library system for Minecraft Bedrock addons. Manifests: `openrock.mod.json`, `openrock.library.json`. Crystal DSLs (entity, item, block, manifest, cinema, fmbe) compile via real `tsc`. Virtual script modules: `@openrock/virtual/<name>`.
-- **OpenChara** (`openchara`, `@openchara/core`): the engine library (RTS camera, build mode, knockout/stats, species, look, lipsync, anim, control bar). Depends on `@minui/core`, `@mclite/core`, `@openrock/fmbe`, `@openrock/cinema`.
-- **Claude Waifus / CW** (`claude-waifus`): private content mod. Namespace `cw`, character key `waifu`. The user's priority is "the important part is claude waifus".
-- **Libraries** (`openrock/libs/*`, each its own repo and git submodule, `OpenRock-<Name>`): dialogue, quests, abilities, relations, progression, teams, counters, saves (all logic done), plus localization and cinema.
-- **Vendor submodules**: `vendor/minui` (pinned `df8ac22`), `vendor/mclite` (pinned `8cb4462`, has `deleteRecord` + chunked API).
-- Libraries are general-purpose: mechanisms and registries, never game design. Bedrock APIs are injected through adapters so logic runs in plain Node.
+---
 
-## 2. Repos and remote HEADs (all in sync, nothing uncommitted anywhere)
+## 1. What the project is
 
-GitHub owner `codex-alchemist-dev`.
+A Minecraft **Bedrock** add-on ecosystem built by a studio called **Codex Alchemist** (under "Fireball Everything"; owner Francis Gabriel "-TheDirector" D. Robledo, lead programmer Colin Reed "Cookiesmuch", AI collaborator Claude). The user-facing product is **Claude Waifus (CW)**: a private add-on where players own a roster of anime/game characters ("waifus") as saved data, summon them as followers, organise squads, command them like an RTS, send them to build/mine, level them up, and watch cutscenes. "The important part is claude waifus" (owner).
 
-| Repo | HEAD |
+It grew in layers, each its own repo:
+
+```
+Claude Waifus (CW)   private CONTENT mod: 866 characters, classes, quests, UI screens, scripts, art   (namespace cw, character key waifu)
+  uses
+OpenChara            public ENGINE library (@openchara/core): character DB, squads, tactical AI, RTS cam, build mode, looks, UI base
+  uses
+MinUI                UI framework: HTML/CSS-like screen language -> Bedrock JSON UI + runtime (HUD, forms, containers, slot buttons)
+MCLite               atomic database on Bedrock dynamic properties (A/B slots, checksums, chunked records, indexes)
+OpenRock libs (41)   general-purpose gameplay/infra libraries, one repo each (OpenRock-<Name>)
+  all built and packaged by
+OpenRock             Node mod packager / modloader-like platform: CLI, Crystal DSLs, library system, BDS smoke tests
+```
+
+History in one line (owner's words): "Went from making AC V2 to CW to OpenChara, and then a whole modloader." AC = the older **Anime Characters** add-on that CW replaces (one entity per waifu there; CW makes every waifu the SAME entity `cw:waifu` with data-driven look/stats).
+
+## 2. Repos (GitHub org `codex-alchemist-dev`)
+
+| Repo | Role | HEAD at handoff |
+|---|---|---|
+| OpenRock (public) | packager, CLI, Crystal DSLs, docs, `libs/*` + `vendor/*` as git submodules | see `git log` (handoff commit on top of `bf6d9e3`) |
+| OpenChara (public) | engine library | handoff commit on top of `7b7e863` |
+| Claude-Waifus (private) | CW content mod | handoff commit on top of `f738cf9` |
+| MinUI (public) | UI framework; submodule `vendor/minui`, pinned `df8ac22` in OpenRock; upstream HEAD is newer (`25caa97`) | pin not bumped |
+| MCLite (public) | database; submodule `vendor/mclite`, pinned `8cb4462` (current) | |
+| 41 x `OpenRock-<Name>` (public) | one library each, submodules under `openrock/libs/` | see ROADMAP section 2 |
+
+The 41 library repos: Abilities, Audio, Behavior, Capabilities, Cinema, Compat, Config, Counters, Datagen, Debug, Dialogue, Economy, EntitySafety, Events, Formation, FMBE, FX, Help, I18n, Input, InventorySerialization, Localization, Loot, MolangSafe, Networking, Notify, Pathfinding, Perception, Permissions, Progression, Quests, Registries, Relations, RouteAnalysis, Saves, ScanScheduler, Schedule, Teams, Terrain, Test, Waypoints.
+
+Library repo HEADs pushed this session: Dialogue `21eb384`, Quests `66859a6`, Abilities `0839b02`, Relations `e8f609c`, Progression `3e16446`, Teams `3400f99`, Counters `4d9a8f5`, Saves `7ed3d2b`.
+
+**Other repos in the same GitHub account are NOT part of this project** (Cdax.Core, Cdax.Modules, ~25 `Module.*`, Constellation.Renderer, Bazaar, Resibo, NewGen, Receipt-System*, Database.Module.Postgres, plus personal repos). They were never covered in the sessions read. If the owner wants them in a handoff, ask.
+
+## 3. Environment recipe (cloud container; the disk is wiped between sessions)
+
+1. Git is behind a proxy: shallow clones, ONE clone at a time, a 429 means retry once. Pushing to a submodule repo needs it attached with `add_repo` (push access).
+2. In `openrock`: `npm ci`; then `git submodule update --init --depth 1` (needs all 43 submodules; without them 82 of 97 test commands fail for missing files, not bugs).
+3. Tests expect SIBLING folders: `/home/user/OpenRock`, `/home/user/OpenChara`, `/home/user/MinUI` (-> `openrock/vendor/minui`), `/home/user/MCLite` (-> `openrock/vendor/mclite`), and CW as `claude-waifus` or `Claude Waifus`. Create them as symlinks. Never leave `vendor/minui` itself as a symlink (shows as a typechange; restore with `git submodule update --init vendor/minui`).
+4. `entities/.entity-dsl-dist` is TRACKED in OpenChara and CW. Never `rm -rf` it. Only untracked `home/` junk inside it may be deleted.
+5. Commands (from CW or any mod folder): `node ../OpenRock/bin/openrock.js build|check|export|deploy|dev|log .`. `check --no-test-server` is the gate; the BDS boot smoke test never prints its completion marker here (known).
+6. `OPENROCK_UI_LINT=warn` silences the known pre-existing lint `collection_index collision`.
+7. Real Bedrock Dedicated Server tests only ever ran on the owner's Windows machine; the Linux BDS install path has NEVER been run.
+
+Tests: OpenRock `npm test` (97-command chain, passed fully with submodules initialised); OpenChara `npm test` (9 files in chain; `controlBar.test.mjs` and `cinemaFlags.test.mjs` exist but are NOT in the chain, add them); each lib `npm test`; CW `node tests/ui-smoke.mjs` and `tests/ac-import.test.mjs` pass; `tests/split-compat.mjs` FAILS off the owner's PC (needs the Windows-only `Anime Characters [patched]` repo at commit c5c3ec3).
+
+## 4. Standing rules from the owner (non-negotiable)
+
+Quoted or paraphrased from the chats. Treat them as orders.
+
+1. **Do what was asked, the way it was asked.** "My words are ORDERS, not suggestions." Never substitute easier or narrower work. If something cannot be done as written, stop and ask; do not improvise. "Don't be a dumbass / half-ass my work." No "correction" wording in plans: write the correct version.
+2. **Do not stop.** "Stop stopping. Just do it all." "Run indefinitely unless you need input." "Don't stop until you run out of usage." Only stop for a genuine design/DB decision only the owner can make.
+3. **Commit AND push after every working unit**, in whichever repo changed. Use real git rollbacks, never hand-edited reverts. Never discard progress while debugging.
+4. **Modular everything.** No giant files or functions. Everything and every system very modular by nature.
+5. **Test before involving the owner.** Real tests, plain Node `test(name, fn)` + `assert`; append every test file to the `package.json` chain. Use the standalone BDS server for in-game tests before asking the owner ("only the final product should need ME for testing"). LF endings, 4-space indent.
+6. **Never change** (baked into saved worlds): namespace `cw`; character key `waifu`; any character `index`; any rig `index`; pack UUIDs; persisted dynamic-property keys and record formats. `migration/ac-index-lock.json` only ever grows; never edit or delete its entries.
+7. **Libraries are general mechanisms and registries, never game design.** Game design belongs to CW's PATCHES. Bedrock APIs come in through injected adapters so logic runs under plain Node.
+8. **Boilerplate goes to plan files for Haiku.** The owner delegates repetitive work to a cheaper model through written plans (`docs/haiku-implementation-plan.md`, `migration/HAIKU-HANDOFF.md`). Do not invent classes, stats, or commanders for imported waifus; nobody starts powerful.
+9. **You may extend OpenChara/OpenRock/libs** whenever CW cannot do something (the owner confirmed). Screen editing belongs in MinUI. Ask before extending the engine beyond what was asked in a way that changes scope.
+10. **READMEs**: what the project is, install, usage, dependencies, credits. No mistake narration, no changelog before v1.0.
+11. **No zero-dependency policy.** Use real open-source tools (esbuild etc.); installs should be one-click (Winget). "No need to reinvent the wheel."
+12. **Research before building**, and "exhaust all resources" before calling something a dead end. Verify against real sources (Mojang bedrock-samples), do not assume.
+13. **In-game claims stay UNVERIFIED-IN-GAME** until the owner confirms.
+14. **Fetching beats generating** (skins/portraits/data): fetch real sources, do not invent; estimates must be flagged.
+15. **Credits**: Lead Project Head Francis Gabriel "-TheDirector" D. Robledo; Lead Programmer Colin Reed "Cookiesmuch"; Claude (Anthropic); Lead AI Research Assistant Gemini. Codex Alchemist = gamedev and programming studio under Fireball Everything (Fireball Studios = animation).
+16. Commit trailer used in this project: `Co-Authored-By: Claude <model> <noreply@anthropic.com>` plus the session link.
+
+## 5. Priorities the owner has stated
+
+1. Claude Waifus is the point.
+2. Waifu additions (new characters, `favoriteGifts`, AC imports) are **paused** while the owner waits on more content; focus on **systems: story and cutscene code, RTS, combat code**, etc.
+3. OpenRock came first in order; OpenChara/CW were deliberately rewritten onto it later (Track J, done).
+4. Build the platform CORRECTLY (full CLI, DSLs, debugger, tests) before features; the owner was angry when tracks were done out of order.
+
+## 6. Current state summary (details in ROADMAP.md)
+
+- **OpenRock**: platform tracks A, B, F, G, H, J (infra), M, N, O, Q done; K (shared runtime add-on) partial; I (package registry), C2 stage 2 (own debug client) planned; E and Q2 never defined. 41 libs: 20 implemented, 8 logic-done-not-wired, 12 stubs.
+- **MinUI**: compiler/runtime implemented; **the HUD does not render in-game** (blocks the RTS cursor sprite, toasts, cutscene letterbox); slot buttons partial; inventory-screen button is a dead end.
+- **MCLite**: implemented, offline-tested; SQLite/HTTP adapter planned and blocked (Bedrock property access is synchronous).
+- **OpenChara**: character DB, squads, orders, formations, perception, playbooks, hunt, army, knockout, looks/forms, RTS mode (drag-select), build mode + ghost blocks + schematics, cinema service, control bars, face kit/lipsync: all coded; ~70% of runtime has no unit tests; nothing in-game verified.
+- **CW**: 866 characters (445 AC imports + 421 skin-sourced), 2 classes, 3 quests, 62 rigs, 14 screens, 866 generated spawn eggs, 2 cutscenes, 1 FMBE scene. Skill trees empty, XP curve a placeholder, `favoriteGifts` only for March 7th, animation system research-only.
+
+## 7. Known problems and decisions waiting on the owner
+
+Blockers and bugs:
+- MinUI HUD does not render (probe labels exist uncommitted on the owner's PC in `MinUI/rp/ui/hud_screen.json`; do not commit or "fix" without the owner).
+- Horse-screen "Codex" button: renders but does not fire (last unanswered request of the container research).
+- Red "At least one of your resource or behavior packs failed to load" error never conclusively fixed.
+- Squads sometimes keep wandering after a follow order (reported once, unconfirmed).
+- Left-click hold is impossible in Bedrock; RTS Select is a hold-to-drag ITEM (`itemStartUse`/`itemReleaseUse`). Hold-drag across the cursor's yaw wrap seam is not handled.
+- `migration_charm` item was modernised and needs an in-game check.
+- Stale text: `migration/HAIKU-HANDOFF.md` still says 445 characters and no egg recipes; `docs/BUILD.md` contradicts itself on the HUD cursor default (code default is true); `dimensionFollow.js` header stale; `tools/make-satchel.js` writes to a nonexistent path; `docs/libraries.md` omits FMBE and claims the `.dialogue` DSL exists (it does not).
+
+Decisions needed from the owner:
+1. **Build mode spec**: the owner's message describing how build mode should work was cut off ("How this will work is some..."). Ask them to resend. Likely intent: waifus executing a schematic (build/mine/chests), confirm.
+2. **Combat**: scope and formulas (owner wants "combat CODE").
+3. **`.dialogue` DSL** syntax (reuse the Crystal lexer style).
+4. **Phase 5**: adopting the new libs inside OpenChara/CW without changing persisted formats.
+5. Which of the 12 stub libraries get real implementations; whether to reconcile new lib API names with the Haiku-plan stub signatures.
+6. Egg recipes (866 generated, distinct) were never explicitly approved by the owner.
+7. Skill-tree design (RPG/Payday-2 style, three categories: Combat, Miscellaneous, Character).
+8. Licensing and credits before any public release (`claude-waifus/docs/LICENSES.md`): AC is CC BY 4.0 with required credit wording (missing), Actions & Stuff and Villager News are all-rights-reserved (need permission or re-authoring).
+9. In-game spikes and cutscene visual acceptance (section 8).
+
+## 8. What only the owner can verify (in-game)
+
+- OpenChara spikes via `/scriptevent <ns>:spike <name>`: `fov`, `anchor [distance]`, `hud [seconds]`, `screen <w> <h>`, `toast`, `hold`, `invclick`, `scroll`, `ghosts`, `display <block>`, `fmbe [...]`. `docs/BUILD.md` has the 6-step checklist (anchor, cursor, hud, build flow, schematic lifecycle, every exit path restores inventory).
+- Cinema spikes S1-S5: camera lock matrix, full-screen backgrounds / HD textures, entity animation on arbitrary entities, multi-player sync + distant chunk loading, `attachToEntity` smoothness on `@minecraft/server` 2.6.0.
+- Visual acceptance of any cutscene; look of FMBE ghosts and translucency.
+- Everything gameplay: squads, perception, playbooks, hunt, army, knockout, quests, gifts, UI screens.
+
+## 9. Where to read next
+
+| Need | File |
 |---|---|
-| OpenRock | `bf6d9e3` |
-| OpenChara | `7b7e863` |
-| Claude-Waifus | `f738cf9` |
-| OpenRock-Dialogue | `21eb384` |
-| OpenRock-Quests | `66859a6` |
-| OpenRock-Abilities | `0839b02` |
-| OpenRock-Relations | `e8f609c` |
-| OpenRock-Progression | `3e16446` |
-| OpenRock-Teams | `3400f99` |
-| OpenRock-Counters | `4d9a8f5` |
-| OpenRock-Saves | `7ed3d2b` |
+| Every feature and its status | `docs/ROADMAP.md` |
+| Migration phases and decisions log | `docs/openchara-cw-migration-plan.md` |
+| Boilerplate tasks for the cheap model | `docs/haiku-implementation-plan.md`, `claude-waifus/migration/HAIKU-HANDOFF.md`, `migration/AC-IMPORT.md` |
+| Libraries | `docs/libraries.md` and each lib's README |
+| DSLs | `docs/crystal.md`, `docs/cinema.md`, `docs/fmbe.md`, `docs/multi-frontend.md` |
+| Engine design | OpenChara `docs/`: PATCHES, UI, LOOKS, BUILD, CINEMA, CONTROL_BAR, ANIMATION |
+| Character content | CW `README.md`, `PATCHES/`, `docs/ANIMATION-RESEARCH.md`, `docs/LICENSES.md` |
 
-## 3. Environment recipe (cloud container, disk is ephemeral)
-
-1. Git goes through a proxy: clone shallow, one clone at a time; a 429 means retry once.
-2. Submodule pushes need the repo attached with `add_repo` (push access).
-3. In `openrock`: `npm ci`, then `git submodule update --init --depth 1`.
-4. Sibling symlinks the tests expect: `/home/user/OpenRock`, `OpenChara`, `MinUI` (-> `openrock/vendor/minui`), `MCLite` (-> `openrock/vendor/mclite`).
-5. Do NOT leave `vendor/minui` as a symlink in the repo; it shows as a typechange and trips the stop hook. Restore with `git submodule update --init vendor/minui`.
-6. `entities/.entity-dsl-dist` is TRACKED in OpenChara and CW. Never `rm -rf` it. Only untracked `home/` junk under it may be deleted.
-
-## 4. Standing rules (from the user and the plan docs)
-
-- Commit after every working unit and push. Do not stop to ask; the user said "Dude stop stopping. Just do it all." and "dont stop until you run out of usage limit".
-- Modular code, no giant functions. LF endings, 4-space indent.
-- Tests are plain Node, `test(name, fn)` + `assert`; append every new test file to the `package.json` test chain.
-- Never substitute easier work. Test before asking the user to test. Ask before extending the engine beyond scope.
-- In-game behaviour stays marked UNVERIFIED-IN-GAME until the user confirms.
-- NEVER change: namespace `cw`, character key `waifu`, character `index`, rig `index`, pack UUIDs, persisted dynamic-property keys or record formats. `migration/ac-index-lock.json` only grows.
-- Boilerplate goes to plan files for Haiku ("leave any boilerplate to a planfile and we'll let haiku do it").
-
-## 5. Everything the user asked for, and its status
-
-### Migration (OpenChara + CW) and repos: DONE
-Phases 1-4 and 6 of `docs/openchara-cw-migration-plan.md` are done. Phase 5 (adopting the new libs inside OpenChara/CW) was reviewed and deliberately NOT done because persisted formats differ. Repos, submodules and `OpenRock-*` remotes are all created and pushed.
-
-### Haiku plan: DONE per the visible plan
-Track 1 cinema, Track 2 localization, Track 3 library scaffolding are complete. The tail of the plan lists 20 catalog libraries as stubs (teams, dialogue, quests, progression, relations, abilities, counters, saves are now implemented; behavior, schedule, notify, audio, fx, waypoints, economy, loot, input, help, test, debug remain stubs). The plan says the maintainer, not Haiku, decides which get real implementations. "Problems found by Haiku" section: none.
-
-### Feature 1: RTS cam cursor: LOGIC DONE, UNVERIFIED-IN-GAME
-User's spec: stop moving the player model with the camera; map look (pitch -90..90, yaw wraps 0..359, cursor wraps) to screen coords; HUD cursor sprite via MinUI-HUD instead of a square particle; per-action particle effects; drag box-select with particle highlight of the area and affected waifus/squads; release adds to the active selection; right-click with the matching item orders only the active selection.
-- Math: `engine/scripts/openchara/ui/camera/screenCursor.js` (`lookToScreen`, `screenToRay`, `worldToScreen`).
-- Selection: `rtsSelection.js` (added `beginDrag`, `endDrag`, `isDragging`, `DRAG_MIN`); FX `rtsFx.js`; HUD `rtsHud.js` + `rtsHudMath.js`; controller `ui/rts.js` (`rtsSelectPress`, `rtsSelectRelease`).
-- CW wiring: `claude-waifus/PATCHES/scripts/rtsControls.js` uses `world.afterEvents.itemStartUse` / `itemReleaseUse` for `cw:rts_select`.
-- HUD cursor rule `rtsHudCursor` (fast HUD, default true; BUILD.md also says it stays gated on the `hud` spike S3, so check the actual default in code). Limits: Bedrock exposes hold only for item use, so LEFT-click hold is impossible; the Select item is hold-to-drag (tap works too). Drag across the cursor's u-wrap seam is not handled. The MinUI HUD does not render yet (separate known issue; probe labels sit uncommitted-on-purpose in `MinUI/rp/ui/hud_screen.json`).
-
-### Feature 2: Build mode: CAMERA + GHOSTS + SCHEMATICS BUILT, UNVERIFIED-IN-GAME, USER SPEC TRUNCATED
-Your original message is cut off in the saved transcript at "How this will work is some", so the part describing what the build mode should DO beyond the camera is lost. **Ask the user to re-send it.**
-What the user said survives: camera-only for now; extract the camera from the player, spawn a dummy body, store original facing; FREE CAM with WASD, look = player facing copied to camera, up/down flight; hotbar + inventory saved then replaced; ghost/fake blocks via display entities per the bedrock wiki.
-What already exists (see `openchara/docs/BUILD.md`, the authoritative doc; read it fully):
-- Shared safety core `ui/camera/cameraSession.js` (body double, verified inventory copy, serialized backup in a player dynamic property, every exit path restores: exit item, relog, respawn, death, dimension change, `/reload`) and `ui/camera/chunkAnchor.js` (camera chunk loading; rule `cameraChunkMode` anchor|teleport).
-- `build/`: `buildMode.js` (free-fly camera), `buildSelection.js`, tools via `buildAction` (rect, circle, sphere, extendPlus/Minus, mine, build, erase, markInput/Output, clearSelection, save), `ghostEntities.js`/`ghostRender.js`/`ghostScene.js` (ghost-block entities with per-face textures, red mine overlay, FMBE display fallback via `@openrock/fmbe`), `schematicStore.js`/`schematicDb.js`/`schematicModel.js` (MCLite-backed, lifecycle active/archived/trashed/purge), `schematicOverlay.js`.
-- CW wires hotbar items in `claude-waifus/PATCHES/scripts/buildControls.js`.
-- Not done / unverified: how FMBE ghosts LOOK (calibrate with `/scriptevent <ns>:spike fmbe ...`, then set the `ghostFmbe` rule); semi-transparency relies on the translucent material honouring alpha; "No waifu logic yet" (waifus actually building/mining from a schematic is the obvious next layer, but confirm with the user).
-
-### Priorities the user set
-Claude waifus first; waifu additions and the favoriteGifts queue and further AC imports are PAUSED (user is waiting on more waifu content). Meanwhile: story and cutscene CODE, RTS, combat CODE, and general systems.
-
-## 6. Libraries implemented this session (pure, each with README + tests in its own repo)
-
-- **dialogue** (9 tests): `startDialogue(tree, ctx)`, `chooseDialogue`, `view`, `endDialogue`, `validateDialogue`, `registerCondition`, `registerAction`. Tree `{id,start,nodes:{n:{speaker,text,do,next,choices:[{text,to,if,do}]}}}`. The `.dialogue` text DSL parser is NOT built.
-- **quests** (8): `defineQuest({id,prereqs,objectives,rewards})`, `registerObjectiveType`, `registerRewardType`, `start`, `progress`, `stateOf`. Rewards grant once per subject.
-- **abilities** (8): meters (`defineMeter`, `adjustMeter`, `meterValue`), `registerAbility(id,{cooldown,cost,onActivate})`, `activate(subject,id,ctx,now)` -> `{ok}` or `{ok:false,reason:cooldown|resource|refused}`, `cooldownOf`. Time injected as ticks.
-- **relations** (8): `defineTrack`, `get`, `levelOf`, `adjust` -> `{value,from,to}`, `partnersOf`. Pairs unordered.
-- **progression** (7): `defineCurve`, `defineValue`, `grant`, `defineNode`, `unlock`, `registerFormula`, `recompute`.
-- **teams** (8): create/destroy, `addMember` (cycle check + rules), `removeMember`, `membersOf({deep})`, `teamsOf`, `isAlly`, `registerRule`, `onJoin`/`onLeave`, `captainOf`/`setCaptain`.
-- **counters** (6): `increment`, `get`, `sizeReport`, `flush(write)`; shards over 32KB are held back and reported `oversized`.
-- **saves** (9): `configure({storage,now,graceMs})`, `write` (inactive slot, verify, flip), `read`, `recover`, `softDelete`, `restore`; FNV-1a checksum.
-
-Note: the implementations' APIs differ slightly from the stub signatures in the Haiku plan (for example the plan names `createTeamGraph`, these use module-level registries). `docs/libraries.md` marks them "logic done (not yet wired in-game)". Decide whether to reconcile naming.
-
-## 7. Other fixes made this session (all pushed)
-
-- OpenRock: cinema lint (`screen.hide` must be at/after the show) with a regression test; `fsTree.commonAncestor`; DSL compilers now use `rootDir = commonAncestor(dslDir, __dirname)` and `ignoreDeprecations "6.0"` (TS 5.9.3); `.gitignore` exception `!test/fixtures/gen-mod/build/` plus the `content.js` fixture; buildPipeline tests (collectEntries expectation, plain-submodule skip test); MCLite pin bump.
-- OpenChara: `knockout.js` (`shouldKnockOut`), `test/rtsDrag.test.mjs`, `test/knockout.test.mjs`, balance test finds sibling `Claude Waifus` or `claude-waifus`. All 11 test files pass.
-- Claude-Waifus: hold-to-drag Select wiring in `rtsControls.js`.
-
-## 8. Known blockers and pre-existing failures
-
-- CW `tests/split-compat.mjs` FAILS here: needs the Windows-only `Anime Characters [patched]` git repo (commit `c5c3ec3`). Not a regression.
-- UI lint `collection_index collision` is pre-existing; run with `OPENROCK_UI_LINT=warn`.
-- `migration_charm` item was modernised; needs an in-game check.
-- Nothing has been verified in-game. All gameplay claims are UNVERIFIED-IN-GAME.
-- Cinema in-game spikes S1-S5 (camera lock matrix, fullscreen backgrounds/HD textures, entity animation on arbitrary entities, multi-player sync and distant chunk loading, `attachToEntity` smoothness on `@minecraft/server` 2.6.0) need the user.
-- Visual acceptance of any cutscene needs the user.
-
-## 9. Open decisions (ask the user)
-
-1. The rest of the build-mode spec (truncated in the saved transcript).
-2. Combat formulas and combat code scope.
-3. `.dialogue` DSL syntax (reuse `src/cinemaDsl/lexer.js` style per the plan).
-4. How to migrate OpenChara onto the new libs without changing persisted formats (Phase 5).
-5. Which of the remaining 12 stub libraries get real implementations.
-6. Whether to reconcile new library APIs with the Haiku plan's stub signatures.
-
-## 10. Suggested next steps
-
-1. Re-request the truncated build-mode spec, then extend `build/` (waifus executing schematics is the likely goal; confirm).
-2. Fix the MinUI HUD render so the RTS cursor sprite shows (needed for feature 1 visual acceptance).
-3. Story and cutscene code: wire `@openrock/cinema` + dialogue + quests into OpenChara behind adapters; write a `.dialogue` parser.
-4. Combat code on top of abilities, progression, teams.
-5. Phase 5 adoption plan, format-preserving, with migration tests.
-6. When the user returns with waifu content: resume AC imports and the favoriteGifts queue using `migration/HAIKU-HANDOFF.md`.
-
-## 11. Pertinent files for the next session
-
-OpenRock
-- `docs/HANDOFF.md` (this), `docs/openchara-cw-migration-plan.md`, `docs/haiku-implementation-plan.md`, `docs/libraries.md`, `docs/cinema.md`, `docs/crystal.md`, `docs/fmbe.md`, `docs/multi-frontend.md`
-- `src/cinemaDsl/lint.js`, `src/fsTree.js`, `src/{blockDsl,itemDsl,entityDsl,manifestDsl}/*Compiler.js` and `tsconfig.template.json`
-- `test/buildPipeline.test.js`, `test/cinemaDsl.test.js`, `test/fixtures/gen-mod/`
-- `libs/*` (submodules), `vendor/minui`, `vendor/mclite`
-
-OpenChara
-- `engine/scripts/openchara/ui/rts.js`, `ui/camera/{screenCursor,rtsSelection,rtsFx,rtsHud,rtsHudMath}.js`, `knockout.js`, `statTracking.js`, `api.js`, `build/*`
-- `docs/{BUILD,CINEMA,CONTROL_BAR,UI,LOOKS,ANIMATION,PATCHES}.md`, `openrock.library.json`, `package.json` (test chain), `test/*.test.mjs`
-
-Claude-Waifus
-- `PATCHES/scripts/rtsControls.js`
-- `migration/HAIKU-HANDOFF.md`, `migration/AC-IMPORT.md`, `migration/cw-baseline.json`, `migration/ac-index-lock.json`
-- `tools/ac-import/cli.js`, `tests/{ui-smoke.mjs,ac-import.test.mjs,split-compat.mjs}`
-
-## 12. Test commands
-
-- OpenRock: `npm test` (full chain, passes, exit 0).
-- OpenChara: `npm test` (11 files pass).
-- Each lib: `npm test` inside `libs/<name>`.
-- CW: `node tests/ui-smoke.mjs`, `node tests/ac-import.test.mjs` pass; `split-compat` fails by environment.
-
-## 13. Caveat on how this handoff was built
-
-The user's messages in the whole transcript are few (migration, repos, "stop stopping", the two-feature request, priorities, "push, wrapping up", this handoff). There is NO separate roadmap file in any repo; the plan documents are the two in `openrock/docs/` plus `openchara/docs/*.md`. If the user has a roadmap elsewhere (earlier AC V2 / CW sessions), it is not in these repos; ask for it.
+Note: the master plan documents the code comments cite ("OpenRock Mod Packager - Phased Implementation Plan", "OpenRock Ecosystem Expansion Roadmap", the corrective route plan `happy-wibbling-pie.md`) were written on the owner's machine and are NOT in any repo. ROADMAP.md rebuilds them from code comments and chat history. If the owner still has those files, ask for them.
